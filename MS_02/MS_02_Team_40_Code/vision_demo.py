@@ -14,17 +14,87 @@ TESTS = {
 }
 
 
+def run_script(filename, camera_index):
+    script = PROJECT_DIR / filename
+
+    if not script.is_file():
+        print(f"Missing file: {filename}")
+        return False
+
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--camera",
+                str(camera_index),
+            ],
+            cwd=PROJECT_DIR,
+            check=False,
+        )
+    except KeyboardInterrupt:
+        print("\nTest interrupted.")
+        return False
+
+    if result.returncode != 0:
+        print(f"Test exited with code {result.returncode}.")
+        return False
+
+    return True
+
+
+def choose_camera():
+    while True:
+        value = input(
+            "\nCamera index to preview "
+            "(0, 1, 2, ...; q to cancel): "
+        ).strip().lower()
+
+        if value == "q":
+            return None
+
+        try:
+            camera_index = int(value)
+
+            if camera_index < 0:
+                raise ValueError
+        except ValueError:
+            print("Enter a whole number of 0 or greater.")
+            continue
+
+        print("Opening preview.")
+        print("Press q in the preview window to close it.")
+
+        if not run_script("test_cam.py", camera_index):
+            continue
+
+        answer = input(
+            "Did the preview show your EXTERNAL USB camera? "
+            "(yes/no): "
+        ).strip().lower()
+
+        if answer in ("yes", "y"):
+            return camera_index
+
+        print("Check the external camera connection or try another index.")
+
+
 def main():
-    camera_index = 0
+    print("Connect your external USB camera before continuing.")
+
+    camera_index = choose_camera()
+
+    if camera_index is None:
+        return
 
     while True:
         print("\n===== M2 VISION TESTS =====")
-        print(f"Selected camera index: {camera_index}")
+        print(f"Verified external camera index: {camera_index}")
 
         for key, (label, _) in TESTS.items():
             print(f"{key} - {label}")
 
-        print("c - Change camera index")
+        print("c - Select and verify another camera")
         print("q - Quit")
 
         choice = input("Select: ").strip().lower()
@@ -33,17 +103,10 @@ def main():
             break
 
         if choice == "c":
-            value = input("Camera index: ").strip()
+            selected = choose_camera()
 
-            try:
-                new_index = int(value)
-
-                if new_index < 0:
-                    raise ValueError
-
-                camera_index = new_index
-            except ValueError:
-                print("Enter a whole number of 0 or greater.")
+            if selected is not None:
+                camera_index = selected
 
             continue
 
@@ -52,34 +115,11 @@ def main():
             continue
 
         label, filename = TESTS[choice]
-        script = PROJECT_DIR / filename
-
-        if not script.is_file():
-            print(f"Missing file: {filename}")
-            continue
 
         print(f"\nStarting: {label}")
-        print("Close the test with q to return to this menu.")
+        print("Press q in the camera window to return to the menu.")
 
-        try:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(script),
-                    "--camera",
-                    str(camera_index),
-                ],
-                cwd=PROJECT_DIR,
-                check=False,
-            )
-
-            if result.returncode != 0:
-                print(
-                    f"Test exited with code {result.returncode}. "
-                    "Check the messages above."
-                )
-        except KeyboardInterrupt:
-            print("\nTest interrupted.")
+        run_script(filename, camera_index)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import argparse
+
 import cv2
 
 
@@ -7,10 +8,13 @@ def open_camera():
     parser.add_argument(
         "--camera",
         type=int,
-        default=0,
-        help="Camera index; default is 0.",
+        required=True,
+        help="Camera index verified using the camera preview.",
     )
     args = parser.parse_args()
+
+    if args.camera < 0:
+        parser.error("--camera must be 0 or greater")
 
     cap = cv2.VideoCapture(args.camera)
 
@@ -18,9 +22,9 @@ def open_camera():
         cap.release()
         raise RuntimeError(
             f"Could not open camera {args.camera}. "
-            "Close other camera apps or try another index."
+            "Check its connection and close other camera apps."
         )
 
     print(f"Opened camera index {args.camera}.")
-    print("Check the feed to verify which physical camera is selected.")
+    print("Verify that the feed comes from your external USB camera.")
     return cap
