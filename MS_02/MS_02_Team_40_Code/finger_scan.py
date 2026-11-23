@@ -15,7 +15,7 @@ MIN_VOTES = 10
 
 
 def scan_fingers(cap, hands, seconds=SCAN_SECONDS):
-    """Return the most common detected count, or None."""
+    """Return (count, quit_requested). None means no valid scan."""
     votes = []
     start = time.monotonic()
 
@@ -28,7 +28,8 @@ def scan_fingers(cap, hands, seconds=SCAN_SECONDS):
         ok, frame = cap.read()
 
         if not ok:
-            return None
+            print("Can't read the camera")
+            return None, True
 
         frame = cv2.flip(frame, 1)
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -36,30 +37,50 @@ def scan_fingers(cap, hands, seconds=SCAN_SECONDS):
 
         if result.multi_hand_landmarks:
             hand = result.multi_hand_landmarks[0]
+
             mp_draw.draw_landmarks(
-                frame, hand, mp_hands.HAND_CONNECTIONS
+                frame,
+                hand,
+                mp_hands.HAND_CONNECTIONS,
             )
             votes.append(count_fingers(hand))
 
         remaining = max(0.0, seconds - elapsed)
 
         cv2.putText(
-            frame, f"SCANNING... {remaining:.1f}s", (20, 50),
+            frame,
+            f"SCANNING... {remaining:.1f}s",
+            (20, 50),
             cv2.FONT_HERSHEY_SIMPLEX,
-            1.2, (0, 200, 255), 3,
+            1.0,
+            (0, 200, 255),
+            2,
         )
+        cv2.putText(
+            frame,
+            "q = quit",
+            (20, 90),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2,
+        )
+
         cv2.imshow("Finger scan", frame)
-        cv2.waitKey(1)
+
+        if cv2.waitKey(1) & 0xFF == ord("q"):
+            return None, True
 
     if len(votes) < MIN_VOTES:
-        return None
+        return None, False
 
-    return Counter(votes).most_common(1)[0][0]
+    count = Counter(votes).most_common(1)[0][0]
+    return count, False
 
 
 def main():
     cap = open_camera()
-    last_result = "Press SPACE to scan, q to quit"
+    last_result = "SPACE = scan, q = quit"
 
     try:
         with mp_hands.Hands(
@@ -77,10 +98,15 @@ def main():
                 frame = cv2.flip(frame, 1)
 
                 cv2.putText(
-                    frame, last_result, (20, 50),
+                    frame,
+                    last_result,
+                    (20, 50),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.9, (0, 255, 0), 2,
+                    0.8,
+                    (0, 255, 0),
+                    2,
                 )
+
                 cv2.imshow("Finger scan", frame)
 
                 key = cv2.waitKey(1) & 0xFF
@@ -89,14 +115,16 @@ def main():
                     break
 
                 if key == ord(" "):
-                    count = scan_fingers(cap, hands)
+                    count, quit_requested = scan_fingers(cap, hands)
+
+                    if quit_requested:
+                        break
 
                     if count is None:
-                        last_result = "Scan failed; try again (SPACE)"
+                        last_result = "Scan failed; SPACE = retry"
                     else:
                         last_result = (
-                            f"DETECTED: {count} FINGERS "
-                            "(SPACE to rescan)"
+                            f"DETECTED: {count} fingers; SPACE = rescan"
                         )
 
                     print(last_result)
