@@ -259,83 +259,59 @@ static void lcd_lines(const char *first, const char *second) {
 }
 
 static void display(void) {
-    /* The LCD driver truncates/pads each row to 16 columns. */
-    char first[48];
-    char second[48];
-    snprintf(first, sizeof(first), "S%u %s", stage, names[state]);
-    if (state == IDLE) {
-        lcd_lines("TEAM40 READY", "Press START");
-    } else if (state == SCANNING) {
-        snprintf(second, sizeof(second), "Raise %d fingers", required_count());
-        lcd_lines(first, second);
-    } else if (state == CONFIRM) {
-        if (scan_valid) {
-            snprintf(first, sizeof(first), "Detected: %d", scanned_count);
-        } else {
-            snprintf(first, sizeof(first), "Scan invalid");
-        }
-        lcd_lines(first, "ENROLL=Confirm");
-    } else if (state == WAIT_DISTANCE) {
-        snprintf(first, sizeof(first), "Tgt dist: %dcm", TARGET_DISTANCE_MM / 10);
-        if (distance_valid) {
-            snprintf(
-                second,
-                sizeof(second),
-                "Now: %lu.%lucm",
-                (unsigned long)(distance_mm / 10),
-                (unsigned long)(distance_mm % 10)
-            );
-        } else {
-            snprintf(second, sizeof(second), "No valid echo");
-        }
-        lcd_lines(first, second);
-    } else if (state == HOMING) {
-        snprintf(second, sizeof(second), "J1:%s J2:%s", homed[0] ? "OK" : "GO", homed[1] ? "OK" : "GO");
-        lcd_lines(first, second);
-    } else if (state == MANUAL) {
-        snprintf(
-            first,
-            sizeof(first),
-            "D:%lucm H:%lu.%lu",
-            (unsigned long)(distance_mm / 10),
-            (unsigned long)(hold_timing ? (now - hold_at) / 1000u : 0),
-            (unsigned long)(hold_timing ? ((now - hold_at) % 1000u) / 100u : 0)
-        );
-        if (angle_valid) {
-            char angle1[12];
-            char angle2[12];
-            unsigned x = (unsigned)abs(angle_cd[0]);
-            unsigned y = (unsigned)abs(angle_cd[1]);
-            snprintf(
-                angle1,
-                sizeof(angle1),
-                "%s%u.%u",
-                angle_cd[0] < 0 ? "-" : "",
-                x / 100,
-                (x % 100) / 10
-            );
-            snprintf(
-                angle2,
-                sizeof(angle2),
-                "%s%u.%u",
-                angle_cd[1] < 0 ? "-" : "",
-                y / 100,
-                (y % 100) / 10
-            );
-            snprintf(second, sizeof(second), "C:%s %s", angle1, angle2);
-        } else {
-            snprintf(second, sizeof(second), "Markers missing");
-        }
-        lcd_lines(first, second);
-    } else if (state == STAGE_COMPLETE) {
-        lcd_lines("TARGET REACHED!", "Next stage...");
-    } else if (state == REWARD) {
-        lcd_lines("TARGET REACHED!", "REWARD UNLOCKED");
-    } else if (state == COMPLETE) {
-        lcd_lines("COMPLETE", "RESET to restart");
-    } else {
-        lcd_lines("FAULT: STOPPED", "Check PC; RESET");
+    static const char *const messages[FAULT + 1][2] = {
+        [IDLE] = {"TEAM40 READY", "Press START"},
+        [STAGE_COMPLETE] = {"TARGET REACHED!", "Next stage..."},
+        [REWARD] = {"TARGET REACHED!", "REWARD UNLOCKED"},
+        [COMPLETE] = {"COMPLETE", "RESET to restart"},
+        [FAULT] = {"FAULT: STOPPED", "Check PC; RESET"}
+    };
+    if (messages[state][0] != NULL) {
+        lcd_lines(messages[state][0], messages[state][1]);
+        return;
     }
+
+    char first[48], second[48];
+    snprintf(first, sizeof(first), "S%u %s", stage, names[state]);
+    switch (state) {
+        case SCANNING:
+            snprintf(second, sizeof(second), "Raise %d fingers", required_count());
+            break;
+        case CONFIRM:
+            if (scan_valid) snprintf(first, sizeof(first), "Detected: %d", scanned_count);
+            else snprintf(first, sizeof(first), "Scan invalid");
+            snprintf(second, sizeof(second), "ENROLL=Confirm");
+            break;
+        case WAIT_DISTANCE:
+            snprintf(first, sizeof(first), "Tgt dist: %dcm", TARGET_DISTANCE_MM / 10);
+            if (distance_valid)
+                snprintf(second, sizeof(second), "Now: %lu.%lucm",
+                    (unsigned long)(distance_mm / 10), (unsigned long)(distance_mm % 10));
+            else snprintf(second, sizeof(second), "No valid echo");
+            break;
+        case HOMING:
+            snprintf(second, sizeof(second), "J1:%s J2:%s",
+                homed[0] ? "OK" : "GO", homed[1] ? "OK" : "GO");
+            break;
+        case MANUAL:
+            snprintf(first, sizeof(first), "D:%lucm H:%lu.%lu",
+                (unsigned long)(distance_mm / 10),
+                (unsigned long)(hold_timing ? (now - hold_at) / 1000u : 0),
+                (unsigned long)(hold_timing ? ((now - hold_at) % 1000u) / 100u : 0));
+            if (angle_valid) {
+                char angles[2][12];
+                for (unsigned i = 0; i < 2; ++i) {
+                    unsigned value = (unsigned)abs(angle_cd[i]);
+                    snprintf(angles[i], sizeof(angles[i]), "%s%u.%u",
+                        angle_cd[i] < 0 ? "-" : "", value / 100, (value % 100) / 10);
+                }
+                snprintf(second, sizeof(second), "C:%s %s", angles[0], angles[1]);
+            } else snprintf(second, sizeof(second), "Markers missing");
+            break;
+        default:
+            return;
+    }
+    lcd_lines(first, second);
 }
 
 static void control_step(bool start, bool enroll) {
