@@ -1,0 +1,20 @@
+Prompts used during coding/debugging of Milestone 3 (Team 40)
+
+1. (With the Milestone 3 PDF attached)  tell me exactly how i can update my state diagram in ms2 to have the code logic and it must be scheduled using RTOS
+2. tell me STEP BY STEP how to implement an RTOS-based task scheduling like FreeRTOS on the Pico SDK where ill Split the station’s behavior into separate RTOS tasks (e.g., sensor
+acquisition, actuator control, display/user feedback, communication with
+the laptop, and a state-machine/supervisor task) ,, also Independent, time-critical activities that must run at the same time (e.g.,
+monitoring a sensor while an actuator is moving or the display is updating)
+must run as parallel tasks. Ordered behavior (stages/states) must run
+consecutively, enforced by the state machine and task synchronization
+rather than blocking loops. ,,Assign task priorities, periods, and stack sizes with justification, and use
+RTOS delays or blocking waits (e.g., vTaskDelay/vTaskDelayUntil) instead of
+busy-wait loops. and  Use RTOS primitives (queues, semaphores, event groups, mutexes) for
+inter-task communication and for protecting shared resources (e.g., display,
+UART); the design must not rely on unprotected shared global variables.
+Interrupts, if used, must stay short and defer processing to tasks (e.g., via a
+semaphore or queue).
+3. (With MATLAB screenshot) I don't understand what to press
+4. (With MATLAB screenshot) I don't understand whats this error? what does failed assertion in Object.cpp mean??
+5. it still says the same error, can you see what is wrong and tell me how to fix it!
+6. give me steps for how to test on matlab and exactly what I should expect to make sure everyth worked fine
