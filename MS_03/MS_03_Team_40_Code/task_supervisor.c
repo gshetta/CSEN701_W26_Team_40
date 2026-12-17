@@ -280,7 +280,7 @@ static void control_step(supervisor_t *s, bool start, bool enroll)
                 fault(s, "Homing timeout");
             } else {
                 const EventBits_t limit_bits[2] = {
-                    EVT_LIMIT1_PRESSED, EVT_LIMIT2_PRESSED
+                    EVT_J1_CLOSE, EVT_J2_CLOSE
                 };
                 const int home_cmd[2] = {
                     JOINT1_HOME_COMMAND, JOINT2_HOME_COMMAND
@@ -337,8 +337,10 @@ static void control_step(supervisor_t *s, bool start, bool enroll)
             break;
 
         case ST_REWARD:
-            if ((uint32_t)(s->now - s->entered) >= REWARD_RUN_MS) {
+            if (s->bits & EVT_REWARD_OPEN) {
                 go(s, ST_COMPLETE);
+            } else if ((uint32_t)(s->now - s->entered) >= REWARD_RUN_MS) {
+                fault(s, "Reward timeout");
             } else {
                 s->wanted[2] = REWARD_COMMAND;
             }

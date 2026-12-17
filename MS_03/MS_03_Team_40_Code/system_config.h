@@ -3,140 +3,131 @@
 
 #include <stdbool.h>
 
-/* Provisional GPIO assignments. */
-
-/* Buttons and limit switches. */
+/* Buttons */
 #define START_BUTTON_PIN    14
 #define CORRECT_BUTTON_PIN  15
 #define WRONG_BUTTON_PIN    16
-#define JOINT1_LIMIT_PIN    17
-#define JOINT2_LIMIT_PIN    18
+
+/* Six limit switches */
+#define J1_OPEN_LIMIT_PIN       17
+#define J1_CLOSE_LIMIT_PIN      18
+
+#define J2_OPEN_LIMIT_PIN       19
+#define J2_CLOSE_LIMIT_PIN      22
+
+#define REWARD_OPEN_LIMIT_PIN    3
+#define REWARD_CLOSE_LIMIT_PIN   7
 
 /*
- * false: contact connects GPIO to 3V3 when active.
- * true:  contact connects GPIO to GND when active.
- *
- * Only your original GP14 button wiring has been tested.
+ * false: active-high, GPIO connected to 3V3.
+ * true: active-low, GPIO connected to GND.
  */
+
 #define START_BUTTON_ACTIVE_LOW    false
 #define CORRECT_BUTTON_ACTIVE_LOW  false
 #define WRONG_BUTTON_ACTIVE_LOW    false
-#define JOINT1_LIMIT_ACTIVE_LOW    false
-#define JOINT2_LIMIT_ACTIVE_LOW    false
+
+#define J1_OPEN_ACTIVE_LOW         false
+#define J1_CLOSE_ACTIVE_LOW        false
+#define J2_OPEN_ACTIVE_LOW         false
+#define J2_CLOSE_ACTIVE_LOW        false
+#define REWARD_OPEN_ACTIVE_LOW     false
+#define REWARD_CLOSE_ACTIVE_LOW    false
+
+/* Motor direction configuration */
+#define J1_OPEN_SIGN      1
+#define J2_OPEN_SIGN      1
+#define REWARD_OPEN_SIGN  1
 
 #define INPUT_DEBOUNCE_MS 25
 
-/* LED: GPIO -> resistor -> LED -> GND. */
-#define SENSOR_TEST_LED_PIN 19
+/* GP19 is now Motor 2 OPEN limit switch.
+ * The test LED has been removed.
+ */
 
-/* Potentiometers: ADC0 = GP26; ADC1 = GP27. */
+/* Potentiometers */
 #define JOINT1_POT_CHANNEL 0
 #define JOINT2_POT_CHANNEL 1
 
-/* Motor control: enable, IN1, IN2. */
+/* Motor 1 */
 #define JOINT1_MOTOR_ENABLE_PIN 0
 #define JOINT1_MOTOR_IN1_PIN    1
 #define JOINT1_MOTOR_IN2_PIN    2
 
+/* Motor 2 */
 #define JOINT2_MOTOR_ENABLE_PIN 4
 #define JOINT2_MOTOR_IN1_PIN    5
 #define JOINT2_MOTOR_IN2_PIN    6
 
+/* Reward motor */
 #define REWARD_MOTOR_ENABLE_PIN 8
 #define REWARD_MOTOR_IN1_PIN    9
 #define REWARD_MOTOR_IN2_PIN    10
 
-#define MOTOR_TEST_TIMEOUT_MS 2000u
+#define MOTOR_TEST_TIMEOUT_MS  2000u
 #define MOTOR_RESTART_DELAY_MS 500u
 
-/* Ultrasonic: ECHO requires voltage protection. */
+/* Ultrasonic sensor */
 #define ULTRASONIC_TRIGGER_PIN 11
 #define ULTRASONIC_ECHO_PIN    12
 
-/* Component-test threshold, not authentication distance. */
 #define ULTRASONIC_TEST_NEAR_MM 200u
 
-/* Active buzzer through a suitable switching stage. */
+/* Buzzer */
 #define BUZZER_CONTROL_PIN 13
 #define BUZZER_ACTIVE_HIGH true
 
-/* LCD1602 with PCF8574 adapter: verify address on hardware. */
+/* LCD1602 I2C */
 #define LCD_SDA_PIN 20
 #define LCD_SCL_PIN 21
 #define LCD_I2C_ADDRESS 0x27
 
-/* Existing GP15 button is labelled Enroll.
- * Its purpose is to confirm the detected finger count.
- */
-#define ENROLL_PIN         CORRECT_BUTTON_PIN
-#define ENROLL_ACTIVE_LOW  CORRECT_BUTTON_ACTIVE_LOW
+/* Enroll button */
+#define ENROLL_PIN        CORRECT_BUTTON_PIN
+#define ENROLL_ACTIVE_LOW CORRECT_BUTTON_ACTIVE_LOW
 
-/* Existing GP16 button is labelled Reset. */
-#define RESET_PIN         WRONG_BUTTON_PIN
-#define RESET_ACTIVE_LOW  WRONG_BUTTON_ACTIVE_LOW
+/* Reset button */
+#define RESET_PIN        WRONG_BUTTON_PIN
+#define RESET_ACTIVE_LOW WRONG_BUTTON_ACTIVE_LOW
 
-/* Clue 213:
- * Stage 1: two fingers.
- * Stage 2: one finger.
- * Distance: third digit x 20 cm = 60 cm.
- */
+/* Authentication clue: 213 */
 #define STAGE1_COUNT 2
 #define STAGE2_COUNT 1
 #define DISTANCE_DIGIT 3
 
-#define TARGET_DISTANCE_MM     (DISTANCE_DIGIT * 200)
-#define DISTANCE_TOLERANCE_MM  50
+#define TARGET_DISTANCE_MM (DISTANCE_DIGIT * 200)
+#define DISTANCE_TOLERANCE_MM 50
 
-/* Angles use hundredths of a degree internally. */
+/* Angles in hundredths of a degree */
 #define ANGLE_TOLERANCE_CD 200
 
+/* Authentication timing */
 #define DISTANCE_STABLE_MS 1000u
-#define TARGET_HOLD_MS    3000u
-#define VISION_TIMEOUT_MS 500u
+#define TARGET_HOLD_MS     3000u
+#define VISION_TIMEOUT_MS   500u
 #define HOMING_TIMEOUT_MS 15000u
 
-/* Confirm both signs on the actual arm.
- * Negative: IN1 LOW, IN2 HIGH.
- * Each command must move toward that joint's home switch.
- */
-#define JOINT1_HOME_COMMAND (-25)
-#define JOINT2_HOME_COMMAND (-25)
+/* Homing moves toward CLOSE switches */
+#define JOINT1_HOME_COMMAND (-25 * J1_OPEN_SIGN)
+#define JOINT2_HOME_COMMAND (-25 * J2_OPEN_SIGN)
 
+/* Manual motor control */
 #define MANUAL_MAX_DUTY   50
 #define REVERSAL_PAUSE_MS 500u
 
-/* Adjust these to match the actual reward-door travel. */
-#define REWARD_COMMAND 25
-#define REWARD_RUN_MS  2000u
+/* Reward motor */
+#define REWARD_COMMAND (25 * REWARD_OPEN_SIGN)
+#define REWARD_RUN_MS 2000u
 
-/* ================================================================== */
-/* Milestone 3: FreeRTOS task configuration.                           */
-/*                                                                     */
-/* Priorities (higher number = more urgent, configMAX_PRIORITIES = 8): */
-/*  5 Actuator   - motor safety: limit-switch cut-off and stopping     */
-/*                 must never wait behind any other task.              */
-/*  4 Input      - button/limit sampling; 5 ms period keeps the 25 ms  */
-/*                 debounce accurate and press latency low.            */
-/*  3 Supervisor - state machine; needs fresh inputs (lower than them) */
-/*                 but must run before UI/comm work.                   */
-/*  3 Sensor     - ultrasonic; spends most of its time blocked on the  */
-/*                 echo queue, so it shares priority with supervisor.  */
-/*  2 Comm       - USB serial RX/TX and telemetry; laptop link is soft */
-/*                 real-time (500 ms vision timeout).                  */
-/*  1 Display    - LCD refresh, slowest and least critical.            */
-/*                                                                     */
-/* Stack sizes are in words (4 bytes). Tasks that call printf/snprintf */
-/* (comm, supervisor, display) get 1024 words because newlib's         */
-/* formatted output uses a lot of stack; the others get 512 words.     */
-/* Check headroom with uxTaskGetStackHighWaterMark() during testing.   */
-/* ================================================================== */
-#define TASK_PRIO_ACTUATOR    5
-#define TASK_PRIO_INPUT       4
-#define TASK_PRIO_SUPERVISOR  3
-#define TASK_PRIO_SENSOR      3
-#define TASK_PRIO_COMM        2
-#define TASK_PRIO_DISPLAY     1
+/* FreeRTOS task priorities */
+#define TASK_PRIO_ACTUATOR   5
+#define TASK_PRIO_INPUT      4
+#define TASK_PRIO_SUPERVISOR 3
+#define TASK_PRIO_SENSOR     3
+#define TASK_PRIO_COMM       2
+#define TASK_PRIO_DISPLAY    1
 
+/* FreeRTOS task stack sizes */
 #define TASK_STACK_ACTUATOR    512
 #define TASK_STACK_INPUT       512
 #define TASK_STACK_SUPERVISOR 1024
@@ -144,24 +135,25 @@
 #define TASK_STACK_COMM       1024
 #define TASK_STACK_DISPLAY    1024
 
-/* Periods in milliseconds (vTaskDelayUntil). */
+/* Task execution periods */
 #define ACTUATOR_PERIOD_MS    10u
 #define INPUT_PERIOD_MS        5u
 #define SUPERVISOR_PERIOD_MS  20u
-#define SENSOR_PERIOD_MS     100u   /* HC-SR04 needs >= 60 ms gap      */
+#define SENSOR_PERIOD_MS     100u
 #define COMM_PERIOD_MS         5u
 #define TELEMETRY_PERIOD_MS  100u
 #define DISPLAY_PERIOD_MS    250u
-#define POT_PERIOD_MS         20u   /* pots sampled by the input task  */
+#define POT_PERIOD_MS         20u
 
-#define EVENT_QUEUE_LENGTH    16
-#define BUZZER_QUEUE_LENGTH    4
-#define ECHO_QUEUE_LENGTH      4
+/* Queue lengths */
+#define EVENT_QUEUE_LENGTH 16
+#define BUZZER_QUEUE_LENGTH 4
+#define ECHO_QUEUE_LENGTH   4
 
-/* Distance reading older than this is treated as invalid. */
-#define DISTANCE_MAX_AGE_MS  300u
-#define SCAN_TIMEOUT_MS     8000u
-#define STAGE_PAUSE_MS      1000u
-#define STATE_BEEP_MS        300u
+/* Additional timing configuration */
+#define DISTANCE_MAX_AGE_MS 300u
+#define SCAN_TIMEOUT_MS    8000u
+#define STAGE_PAUSE_MS     1000u
+#define STATE_BEEP_MS       300u
 
 #endif

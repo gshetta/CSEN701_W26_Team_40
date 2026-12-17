@@ -124,8 +124,13 @@ typedef struct {
 /* ------------------------------------------------------------------ */
 #define EVT_USB_CONNECTED   (1u << 0)
 #define EVT_LCD_OK          (1u << 1)
-#define EVT_LIMIT1_PRESSED  (1u << 2)
-#define EVT_LIMIT2_PRESSED  (1u << 3)
+#define EVT_J1_OPEN (1u << 2)
+#define EVT_J1_CLOSE (1u << 3)
+#define EVT_J2_OPEN (1u << 8)
+#define EVT_J2_CLOSE (1u << 9)
+#define EVT_REWARD_OPEN (1u << 10)
+#define EVT_REWARD_CLOSE (1u << 11)
+#define EVT_LIMITS_READY (1u << 12)
 #define EVT_RESET_HELD      (1u << 4)
 /* Latched until the supervisor has published stopped motor commands. */
 #define EVT_RESET_PENDING   (1u << 5)

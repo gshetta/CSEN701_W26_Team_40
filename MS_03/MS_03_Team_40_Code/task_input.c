@@ -1,7 +1,7 @@
 /*
  * task_input.c - Input acquisition task (priority 4, 5 ms period).
  *
- * Owns the START, ENROLL (correct) and RESET (wrong) buttons, both joint
+ * Owns the START, ENROLL (correct) and RESET (wrong) buttons, all six
  * limit switches and both potentiometers.
  *  - Debounced button presses are sent as events to the supervisor.
  *  - Limit-switch and reset-held levels are published as event-group
@@ -42,7 +42,7 @@ void vInputTask(void *params)
     button_t start_btn;
     button_t enroll_btn;
     button_t reset_btn;
-    button_t limits[2];
+    button_t limits[6];
     potentiometer_t pots[2];
 
     button_init(&start_btn, START_BUTTON_PIN,
@@ -51,10 +51,18 @@ void vInputTask(void *params)
                 ENROLL_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
     button_init(&reset_btn, RESET_PIN,
                 RESET_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
-    button_init(&limits[0], JOINT1_LIMIT_PIN,
-                JOINT1_LIMIT_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
-    button_init(&limits[1], JOINT2_LIMIT_PIN,
-                JOINT2_LIMIT_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
+    button_init(&limits[0], J1_OPEN_LIMIT_PIN,
+                J1_OPEN_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
+    button_init(&limits[1], J1_CLOSE_LIMIT_PIN,
+                J1_CLOSE_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
+    button_init(&limits[2], J2_OPEN_LIMIT_PIN,
+                J2_OPEN_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
+    button_init(&limits[3], J2_CLOSE_LIMIT_PIN,
+                J2_CLOSE_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
+    button_init(&limits[4], REWARD_OPEN_LIMIT_PIN,
+                REWARD_OPEN_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
+    button_init(&limits[5], REWARD_CLOSE_LIMIT_PIN,
+                REWARD_CLOSE_ACTIVE_LOW, INPUT_DEBOUNCE_MS);
 
     adc_init();
     potentiometer_init(&pots[0], JOINT1_POT_CHANNEL);
@@ -74,15 +82,21 @@ void vInputTask(void *params)
             /* A retained request cannot be lost to a full event queue. */
             xEventGroupSetBits(eg_system, EVT_RESET_PENDING);
         }
-        (void)button_update(&limits[0]);
-        (void)button_update(&limits[1]);
+        for (unsigned i = 0; i < 6; ++i) {
+            (void)button_update(&limits[i]);
+        }
 
         /* Raw level stops motion promptly; the request is debounced. */
         const bool reset_level = gpio_get(RESET_PIN);
         set_bit(EVT_RESET_HELD,
                 RESET_ACTIVE_LOW ? !reset_level : reset_level);
-        set_bit(EVT_LIMIT1_PRESSED, button_is_pressed(&limits[0]));
-        set_bit(EVT_LIMIT2_PRESSED, button_is_pressed(&limits[1]));
+        set_bit(EVT_J1_OPEN, button_is_pressed(&limits[0]));
+        set_bit(EVT_J1_CLOSE, button_is_pressed(&limits[1]));
+        set_bit(EVT_J2_OPEN, button_is_pressed(&limits[2]));
+        set_bit(EVT_J2_CLOSE, button_is_pressed(&limits[3]));
+        set_bit(EVT_REWARD_OPEN, button_is_pressed(&limits[4]));
+        set_bit(EVT_REWARD_CLOSE, button_is_pressed(&limits[5]));
+        xEventGroupSetBits(eg_system, EVT_LIMITS_READY);
 
         uint32_t now = app_now_ms();
         if ((uint32_t)(now - last_pot_ms) >= POT_PERIOD_MS) {

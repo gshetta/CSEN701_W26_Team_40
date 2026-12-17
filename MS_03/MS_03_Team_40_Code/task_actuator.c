@@ -4,7 +4,7 @@
  * The only task that touches the three DC motors and the buzzer.
  * It reads the wanted motor commands from the supervisor's mb_motor_cmd
  * mailbox and applies them with the Milestone 2 safety rules:
- *  - motion into an active home limit switch is blocked immediately
+ *  - motion into an active directional limit switch is blocked immediately
  *    (limit bits come from the event group, set by the input task);
  *  - a direction reversal always stops first and waits
  *    REVERSAL_PAUSE_MS before driving the other way;
@@ -32,15 +32,28 @@ static void stop_motor(unsigned index, uint32_t now)
 static void apply_motor(unsigned index, int command,
                         EventBits_t bits, uint32_t now)
 {
-    if (index < 2) {
-        const EventBits_t limit_bit =
-            index == 0 ? EVT_LIMIT1_PRESSED : EVT_LIMIT2_PRESSED;
-        const int home_command =
-            index == 0 ? JOINT1_HOME_COMMAND : JOINT2_HOME_COMMAND;
-        /* Block motion into an active home switch; away is allowed. */
-        if ((bits & limit_bit) &&
-            ((command > 0 && home_command > 0) ||
-             (command < 0 && home_command < 0))) {
+    static const unsigned pins[3][2] = {
+        {J1_OPEN_LIMIT_PIN, J1_CLOSE_LIMIT_PIN},
+        {J2_OPEN_LIMIT_PIN, J2_CLOSE_LIMIT_PIN},
+        {REWARD_OPEN_LIMIT_PIN, REWARD_CLOSE_LIMIT_PIN}
+    };
+    static const bool active_low[3][2] = {
+        {J1_OPEN_ACTIVE_LOW, J1_CLOSE_ACTIVE_LOW},
+        {J2_OPEN_ACTIVE_LOW, J2_CLOSE_ACTIVE_LOW},
+        {REWARD_OPEN_ACTIVE_LOW, REWARD_CLOSE_ACTIVE_LOW}
+    };
+    static const EventBits_t limits[3][2] = {
+        {EVT_J1_OPEN, EVT_J1_CLOSE},
+        {EVT_J2_OPEN, EVT_J2_CLOSE},
+        {EVT_REWARD_OPEN, EVT_REWARD_CLOSE}
+    };
+    static const int open_sign[3] = {
+        J1_OPEN_SIGN, J2_OPEN_SIGN, REWARD_OPEN_SIGN
+    };
+    if (command != 0 && (bits & EVT_LIMITS_READY)) {
+        unsigned end = command * open_sign[index] > 0 ? 0u : 1u;
+        bool raw_pressed = gpio_get(pins[index][end]) != active_low[index][end];
+        if (raw_pressed || (bits & limits[index][end])) {
             command = 0;
         }
     }
@@ -83,11 +96,12 @@ void vActuatorTask(void *params)
         const uint32_t now = app_now_ms();
         const EventBits_t bits = xEventGroupGetBits(eg_system);
 
-        motor_cmd_msg_t cmd;
+        motor_cmd_msg_t cmd = {0};
         (void)xQueuePeek(mb_motor_cmd, &cmd, 0);
 
         const bool must_stop =
             !(bits & EVT_USB_CONNECTED) ||
+            !(bits & EVT_LIMITS_READY) ||
             (bits & (EVT_RESET_HELD | EVT_RESET_PENDING |
                      EVT_EVENT_OVERFLOW | EVT_LINK_RESET));
 
