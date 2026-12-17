@@ -18,3 +18,28 @@ semaphore or queue).
 4. (With MATLAB screenshot) I don't understand whats this error? what does failed assertion in Object.cpp mean??
 5. it still says the same error, can you see what is wrong and tell me how to fix it!
 6. give me steps for how to test on matlab and exactly what I should expect to make sure everyth worked fine
+7. (With the latest project ZIP attached) Review Milestone 3, identify missing requirements, and assess whether the code is ready for complete hardware integration.
+
+8. The deadline is close and the hardware is being repaired. Prioritize the changes needed to prepare the code for testing and complete the deliverables.
+
+9. Fix the M3 firmware step by step and provide complete replacement files for the existing project.
+
+10. Make Reset reliable when the event queue is full, and ensure motor commands stop before releasing the Reset request.
+
+11. Fix camera communication, including lost handshake messages, repeated scan requests, result retransmission, and queue-overload handling.
+
+12. Fix the ultrasonic timeout so noise or missing echoes cannot extend acquisition indefinitely.
+
+13. (With build output attached) Diagnose and fix the firmware compilation errors.
+
+14. (With additional lectures and tutorials attached) Check the changes against the course material on resource management, communication, timers and interrupts.
+
+15. Update the Stateflow model step by step to match the firmware's confirmation, Reset, stage timing and fault handling.
+
+16. (With MATLAB errors/screenshots attached) Resolve missing angleTest data, model-loading errors and paused simulations.
+
+17. Provide Stateflow test cases and expected outputs for scan timeout and camera/LCD availability.
+
+18. (With the updated SLX attached) Inspect the saved transitions, functions and input wiring, and prepare a complete normal-sequence simulation setup.
+
+19. Explain how to replace the updated model in the GitHub repository and update the README and prompts documentation.
