@@ -1,23 +1,13 @@
-/*
- * task_comm.c - Laptop communication task (priority 2, 5 ms period).
- *
- * Link to the laptop AI (vision_bridge.py) over USB CDC serial,
- * using the same line protocol as Milestone 2:
- *   Laptop -> Pico:  V,<valid>,<a1_cd>,<a2_cd>   arm angles (~30 Hz)
- *                    COUNT,<token>,<valid>,<n>    finger-count result
- *                    RESET / HELLO
- *   Pico -> Laptop:  READY,TEAM40 / STATE,... / SCAN,<token> /
- *                    ERROR,... / T,... telemetry every 100 ms
- *
- * V lines update the mb_vision mailbox. COUNT/RESET/HELLO become events
- * for the supervisor, which decides whether they are valid in the
- * current state. Invalid or oversized lines are discarded (edge cases).
- * All output goes through usb_printf(), protected by the m_usb mutex.
+/* USB CDC owner task. Other tasks enqueue lines through usb_printf().
+ * Vision updates use a mailbox; critical overload is latched as a fault.
+ * SCAN is retried with the same token until a result changes the state.
  */
 #include <stdio.h>
 #include <string.h>
 
 #include "pico/stdlib.h"
+#include "pico/stdio.h"
+#include "pico/stdio_usb.h"
 
 #include "rtos_app.h"
 #include "system_config.h"
@@ -28,7 +18,24 @@ static bool rx_overflow;
 
 static void send_event(const app_event_t *event)
 {
-    (void)xQueueSend(q_events, event, pdMS_TO_TICKS(5));
+    if (xQueueSend(q_events, event, 0) != pdPASS) {
+        xEventGroupSetBits(eg_system, EVT_EVENT_OVERFLOW);
+    }
+}
+
+static void write_line(const char *text)
+{
+    /* Only this task writes USB. CMake limits a blocked USB write. */
+    stdio_put_string(text, (int)strlen(text), false, false);
+}
+
+static void reset_link(void)
+{
+    /* Set stop interlock BEFORE changing data or connection flags. */
+    xEventGroupSetBits(eg_system, EVT_LINK_RESET);
+    const vision_msg_t cleared = {0};
+    xQueueOverwrite(mb_vision, &cleared);
+    xQueueReset(q_usb_tx);       /* discard messages from the old session */
 }
 
 static void parse_line(const char *line)
@@ -53,6 +60,7 @@ static void parse_line(const char *line)
         xQueueOverwrite(mb_vision, &msg);
     } else if (sscanf(line, "COUNT,%u,%d,%d%c",
                       &id, &valid, &count, &extra) == 3 &&
+               id <= UINT16_MAX &&
                (valid == 0 || valid == 1) &&
                count >= 0 && count <= 5) {
         const app_event_t event = {
@@ -63,14 +71,10 @@ static void parse_line(const char *line)
         };
         send_event(&event);
     } else if (strcmp(line, "RESET") == 0) {
-        const app_event_t event = {.type = EV_LAPTOP_RESET};
-        send_event(&event);
+        reset_link();
     } else if (strcmp(line, "HELLO") == 0) {
-        /* A reconnect must not reuse old vision data. */
-        const vision_msg_t cleared = {0};
-        xQueueOverwrite(mb_vision, &cleared);
-        const app_event_t event = {.type = EV_LAPTOP_HELLO};
-        send_event(&event);
+        reset_link();
+        write_line("READY,TEAM40\n");
     }
     /* Anything else is ignored. */
 }
@@ -106,7 +110,8 @@ static void send_telemetry(uint32_t now)
     (void)xQueuePeek(mb_status, &s, 0);
     (void)xQueuePeek(mb_motor_state, &m, 0);
 
-    usb_printf("T,%lu,%s,%u,%lu,%d,%ld,%ld,%d,%d,%d,%d,%d,%d,%lu\n",
+    char line[USB_TX_LINE_SIZE];
+    int length = snprintf(line, sizeof(line), "T,%lu,%s,%u,%lu,%d,%ld,%ld,%d,%d,%d,%d,%d,%d,%lu\n",
                (unsigned long)now,
                app_state_names[s.state],
                s.stage,
@@ -121,6 +126,9 @@ static void send_telemetry(uint32_t now)
                m.applied[1],
                m.applied[2],
                (unsigned long)s.hold_ms);
+    if (length > 0 && (size_t)length < sizeof(line)) {
+        write_line(line);
+    }
 }
 
 void vCommTask(void *params)
@@ -129,32 +137,61 @@ void vCommTask(void *params)
 
     bool was_connected = false;
     uint32_t last_telemetry = 0;
+    uint32_t last_scan_send = 0;
+    uint16_t sent_token = 0;
+    bool scanning = false;
     TickType_t last_wake = xTaskGetTickCount();
 
     for (;;) {
         const bool connected = stdio_usb_connected();
 
         if (connected != was_connected) {
+            reset_link();
+            rx_len = 0;
+            rx_overflow = false;
+            scanning = false;
             if (connected) {
                 xEventGroupSetBits(eg_system, EVT_USB_CONNECTED);
-                usb_printf("READY,TEAM40\n");
+                write_line("READY,TEAM40\n");
             } else {
                 xEventGroupClearBits(eg_system, EVT_USB_CONNECTED);
-                const vision_msg_t cleared = {0};
-                xQueueOverwrite(mb_vision, &cleared);
-                rx_len = 0;
-                rx_overflow = false;
             }
-            const app_event_t event = {
-                .type = connected ? EV_USB_CONNECTED : EV_USB_DISCONNECTED
-            };
-            send_event(&event);
             was_connected = connected;
         }
 
         if (connected) {
             read_serial();
+
+            /* Bound TX work so incoming heartbeats are serviced often. */
+            usb_tx_msg_t outgoing;
+            for (unsigned n = 0; n < 4; ++n) {
+                if (xQueueReceive(q_usb_tx, &outgoing, 0) != pdTRUE) {
+                    break;
+                }
+                write_line(outgoing.text);
+            }
+
             const uint32_t now = app_now_ms();
+            status_msg_t status;
+            (void)xQueuePeek(mb_status, &status, 0);
+            EventBits_t bits = xEventGroupGetBits(eg_system);
+            if (status.state == ST_SCANNING &&
+                !(bits & (EVT_LINK_RESET | EVT_RESET_PENDING |
+                          EVT_EVENT_OVERFLOW))) {
+                if (!scanning || sent_token != status.scan_token ||
+                    (uint32_t)(now - last_scan_send) >= 1000u) {
+                    char request[32];
+                    snprintf(request, sizeof(request), "SCAN,%u\n",
+                             (unsigned)status.scan_token);
+                    write_line(request);
+                    sent_token = status.scan_token;
+                    last_scan_send = now;
+                }
+                scanning = true;
+            } else {
+                scanning = false;
+            }
+
             if ((uint32_t)(now - last_telemetry) >= TELEMETRY_PERIOD_MS) {
                 send_telemetry(now);
                 last_telemetry = now;

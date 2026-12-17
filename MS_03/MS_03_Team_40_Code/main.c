@@ -2,7 +2,7 @@
  * main.c - Team 40, Milestone 3
  * Theme 2, Project 4: Multi-Axis Gesture Authentication
  *
- * Creates the RTOS objects and tasks, then starts the FreeRTOS scheduler.
+ * Creates the RTOS objects and tasks, then starts the FreeRTOS schedulzxer.
  * Hardware for each subsystem is initialised by the task that owns it.
  *
  * Task overview (see system_config.h for priority/stack/period reasons):
@@ -40,6 +40,7 @@ const char *const app_state_names[ST_COUNT] = {
 };
 
 QueueHandle_t q_events;
+QueueHandle_t q_usb_tx;
 QueueHandle_t q_buzzer;
 QueueHandle_t q_echo_edges;
 QueueHandle_t mb_distance;
@@ -57,19 +58,25 @@ EventGroupHandle_t eg_system;
 
 void usb_printf(const char *format, ...)
 {
-    if (xSemaphoreTake(m_usb, pdMS_TO_TICKS(20)) != pdTRUE) {
-        return;     /* never block a control task on the USB port */
-    }
+    usb_tx_msg_t message;
     va_list args;
     va_start(args, format);
-    vprintf(format, args);
+    int length = vsnprintf(message.text, sizeof(message.text), format, args);
     va_end(args);
-    xSemaphoreGive(m_usb);
+
+    if (length < 0 || (size_t)length >= sizeof(message.text) ||
+        xQueueSend(q_usb_tx, &message, 0) != pdPASS) {
+        /* No partial protocol lines and no silent essential-message loss. */
+        xEventGroupSetBits(eg_system, EVT_EVENT_OVERFLOW);
+    }
 }
+
+static void emergency_stop(void);
 
 static void create_objects(void)
 {
     q_events = xQueueCreate(EVENT_QUEUE_LENGTH, sizeof(app_event_t));
+    q_usb_tx = xQueueCreate(USB_TX_QUEUE_LENGTH, sizeof(usb_tx_msg_t));
     q_buzzer = xQueueCreate(BUZZER_QUEUE_LENGTH, sizeof(uint16_t));
     q_echo_edges = xQueueCreate(ECHO_QUEUE_LENGTH, sizeof(uint32_t));
 
@@ -86,10 +93,12 @@ static void create_objects(void)
 
     eg_system = xEventGroupCreate();
 
-    configASSERT(q_events && q_buzzer && q_echo_edges);
-    configASSERT(mb_distance && mb_vision && mb_pots);
-    configASSERT(mb_motor_cmd && mb_motor_state && mb_status);
-    configASSERT(m_usb && m_lcd && sem_display_refresh && eg_system);
+    if (!q_events || !q_usb_tx || !q_buzzer || !q_echo_edges ||
+        !mb_distance || !mb_vision || !mb_pots || !mb_motor_cmd ||
+        !mb_motor_state || !mb_status || !m_usb || !m_lcd ||
+        !sem_display_refresh || !eg_system) {
+        emergency_stop();
+    }
 
     /* Safe initial mailbox contents. */
     const distance_msg_t distance = {0};
@@ -106,53 +115,76 @@ static void create_objects(void)
     xQueueOverwrite(mb_status, &status);
 }
 
-int main(void)
+/* No RTOS services or formatted output are used in this stop path. */
+static void emergency_stop(void)
 {
-    stdio_init_all();
-    create_objects();
+    taskDISABLE_INTERRUPTS();
 
-    BaseType_t ok = pdPASS;
-    ok &= xTaskCreate(vActuatorTask, "actuator", TASK_STACK_ACTUATOR,
-                      NULL, TASK_PRIO_ACTUATOR, NULL);
-    ok &= xTaskCreate(vInputTask, "input", TASK_STACK_INPUT,
-                      NULL, TASK_PRIO_INPUT, NULL);
-    ok &= xTaskCreate(vSupervisorTask, "supervisor", TASK_STACK_SUPERVISOR,
-                      NULL, TASK_PRIO_SUPERVISOR, NULL);
-    ok &= xTaskCreate(vSensorTask, "sensor", TASK_STACK_SENSOR,
-                      NULL, TASK_PRIO_SENSOR, NULL);
-    ok &= xTaskCreate(vCommTask, "comm", TASK_STACK_COMM,
-                      NULL, TASK_PRIO_COMM, NULL);
-    ok &= xTaskCreate(vDisplayTask, "display", TASK_STACK_DISPLAY,
-                      NULL, TASK_PRIO_DISPLAY, NULL);
-    configASSERT(ok == pdPASS);
+    const unsigned enables[] = {
+        JOINT1_MOTOR_ENABLE_PIN,
+        JOINT2_MOTOR_ENABLE_PIN,
+        REWARD_MOTOR_ENABLE_PIN
+    };
+    for (unsigned i = 0; i < 3; ++i) {
+        /* Override the physical pin even if PWM is still running. */
+        gpio_set_outover(enables[i], GPIO_OVERRIDE_LOW);
+        gpio_set_oeover(enables[i], GPIO_OVERRIDE_HIGH);
+    }
+    gpio_set_outover(BUZZER_CONTROL_PIN,
+                    BUZZER_ACTIVE_HIGH ? GPIO_OVERRIDE_LOW
+                                       : GPIO_OVERRIDE_HIGH);
+    gpio_set_oeover(BUZZER_CONTROL_PIN, GPIO_OVERRIDE_HIGH);
 
-    vTaskStartScheduler();
-
-    /* Only reached if there was not enough heap for the idle task. */
-    while (true) {
+    for (;;) {
         tight_loop_contents();
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* FreeRTOS hooks.                                                     */
-/* ------------------------------------------------------------------ */
+int main(void)
+{
+    /* Keep the three driver enables LOW before creating RTOS objects. */
+    const unsigned enables[] = {
+        JOINT1_MOTOR_ENABLE_PIN,
+        JOINT2_MOTOR_ENABLE_PIN,
+        REWARD_MOTOR_ENABLE_PIN
+    };
+    for (unsigned i = 0; i < 3; ++i) {
+        gpio_init(enables[i]);
+        gpio_put(enables[i], 0);
+        gpio_set_dir(enables[i], GPIO_OUT);
+    }
+
+    stdio_init_all();
+    create_objects();
+
+    if (xTaskCreate(vActuatorTask, "actuator", TASK_STACK_ACTUATOR,
+                    NULL, TASK_PRIO_ACTUATOR, NULL) != pdPASS ||
+        xTaskCreate(vInputTask, "input", TASK_STACK_INPUT,
+                    NULL, TASK_PRIO_INPUT, NULL) != pdPASS ||
+        xTaskCreate(vSupervisorTask, "supervisor", TASK_STACK_SUPERVISOR,
+                    NULL, TASK_PRIO_SUPERVISOR, NULL) != pdPASS ||
+        xTaskCreate(vSensorTask, "sensor", TASK_STACK_SENSOR,
+                    NULL, TASK_PRIO_SENSOR, NULL) != pdPASS ||
+        xTaskCreate(vCommTask, "comm", TASK_STACK_COMM,
+                    NULL, TASK_PRIO_COMM, NULL) != pdPASS ||
+        xTaskCreate(vDisplayTask, "display", TASK_STACK_DISPLAY,
+                    NULL, TASK_PRIO_DISPLAY, NULL) != pdPASS) {
+        emergency_stop();
+    }
+
+    vTaskStartScheduler();
+    emergency_stop();
+    return 0;
+}
+
 void vApplicationStackOverflowHook(TaskHandle_t task, char *name)
 {
     (void)task;
     (void)name;
-    taskDISABLE_INTERRUPTS();
-    /* Motors are on PWM: a hard stop here would need direct register
-     * access; halting is the safest option without a running scheduler. */
-    while (true) {
-        tight_loop_contents();
-    }
+    emergency_stop();
 }
 
 void vApplicationMallocFailedHook(void)
 {
-    taskDISABLE_INTERRUPTS();
-    while (true) {
-        tight_loop_contents();
-    }
+    emergency_stop();
 }

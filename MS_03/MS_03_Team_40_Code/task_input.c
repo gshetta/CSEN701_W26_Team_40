@@ -5,8 +5,8 @@
  * limit switches and both potentiometers.
  *  - Debounced button presses are sent as events to the supervisor.
  *  - Limit-switch and reset-held levels are published as event-group
- *    bits, so the actuator task can react to a limit switch within one
- *    10 ms cycle without waiting for the supervisor.
+ *    bits. Limit response includes debounce and task scheduling.
+ *    Reset also has a latched request independent of the event queue.
  *  - Potentiometer readings are published in the mb_pots mailbox.
  */
 #include "pico/stdlib.h"
@@ -20,9 +20,10 @@
 static void send_event(app_event_type_t type)
 {
     const app_event_t event = {.type = type};
-    /* Never block: if the queue is full the press is dropped and the
-     * user simply presses again. */
-    (void)xQueueSend(q_events, &event, 0);
+    if (xQueueSend(q_events, &event, 0) != pdPASS) {
+        /* Stop and report overload instead of silently losing input. */
+        xEventGroupSetBits(eg_system, EVT_EVENT_OVERFLOW);
+    }
 }
 
 static void set_bit(EventBits_t bit, bool on)
@@ -70,12 +71,16 @@ void vInputTask(void *params)
             send_event(EV_ENROLL_PRESSED);
         }
         if (button_update(&reset_btn)) {
-            send_event(EV_RESET_PRESSED);
+            /* A retained request cannot be lost to a full event queue. */
+            xEventGroupSetBits(eg_system, EVT_RESET_PENDING);
         }
         (void)button_update(&limits[0]);
         (void)button_update(&limits[1]);
 
-        set_bit(EVT_RESET_HELD, button_is_pressed(&reset_btn));
+        /* Raw level stops motion promptly; the request is debounced. */
+        const bool reset_level = gpio_get(RESET_PIN);
+        set_bit(EVT_RESET_HELD,
+                RESET_ACTIVE_LOW ? !reset_level : reset_level);
         set_bit(EVT_LIMIT1_PRESSED, button_is_pressed(&limits[0]));
         set_bit(EVT_LIMIT2_PRESSED, button_is_pressed(&limits[1]));
 

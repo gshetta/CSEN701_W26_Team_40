@@ -139,6 +139,12 @@ static void go(supervisor_t *s, app_state_t next)
             beep(STATE_BEEP_MS);
             break;
         case ST_IDLE:
+            s->homed[0] = false;
+            s->homed[1] = false;
+            s->scan_valid = false;
+            s->scanned_count = 0;
+            beep(0);
+            break;
         case ST_FAULT:
             beep(0);
             break;
@@ -367,7 +373,8 @@ static void publish(const supervisor_t *s)
         .angles_valid = s->vision.angles_valid && fresh,
         .angle_cd = {s->vision.angle_cd[0], s->vision.angle_cd[1]},
         .hold_timing = s->hold_timing,
-        .hold_ms = s->hold_timing ? s->now - s->hold_at : 0u
+        .hold_ms = s->hold_timing ? s->now - s->hold_at : 0u,
+        .scan_token = s->token
     };
     xQueueOverwrite(mb_status, &status);
 }
@@ -389,6 +396,51 @@ void vSupervisorTask(void *params)
         (void)xQueuePeek(mb_vision, &s.vision, 0);
         (void)xQueuePeek(mb_pots, &s.pots, 0);
         s.bits = xEventGroupGetBits(eg_system);
+
+        /* Reconnect/laptop RESET always starts from IDLE. The link bit
+         * remains latched until stopped commands have been published.
+         */
+        if (s.bits & EVT_LINK_RESET) {
+            xQueueReset(q_events);
+            s.stage = 1;
+            go(&s, ST_IDLE);
+            publish(&s);
+            xEventGroupClearBits(eg_system,
+                EVT_LINK_RESET | EVT_RESET_PENDING | EVT_EVENT_OVERFLOW);
+            vTaskDelayUntil(&last_wake,
+                            pdMS_TO_TICKS(SUPERVISOR_PERIOD_MS));
+            continue;
+        }
+
+        /* Reset takes precedence over every queued button/scan event.
+         * Keep its bit set until zero commands have been published, so
+         * actuator preemption cannot reapply the previous commands.
+         */
+        if (s.bits & EVT_RESET_PENDING) {
+            xQueueReset(q_events);
+            if (s.state == ST_CONFIRM) {
+                go(&s, ST_SCANNING);
+            } else {
+                s.stage = 1;
+                go(&s, ST_IDLE);
+            }
+            publish(&s);
+            xEventGroupClearBits(eg_system,
+                                EVT_RESET_PENDING | EVT_EVENT_OVERFLOW);
+            vTaskDelayUntil(&last_wake,
+                            pdMS_TO_TICKS(SUPERVISOR_PERIOD_MS));
+            continue;
+        }
+
+        if (s.bits & EVT_EVENT_OVERFLOW) {
+            xQueueReset(q_events);
+            fault(&s, "Input/USB queue overload");
+            publish(&s);
+            xEventGroupClearBits(eg_system, EVT_EVENT_OVERFLOW);
+            vTaskDelayUntil(&last_wake,
+                            pdMS_TO_TICKS(SUPERVISOR_PERIOD_MS));
+            continue;
+        }
 
         bool start = false;
         bool enroll = false;

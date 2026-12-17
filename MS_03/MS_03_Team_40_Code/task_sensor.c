@@ -1,12 +1,4 @@
-/*
- * task_sensor.c - Ultrasonic distance task (priority 3, 100 ms period).
- *
- * Milestone 2 timed the echo with two busy-wait loops (up to 30 ms of
- * CPU). Here the ECHO pin raises a GPIO interrupt on both edges. The ISR
- * only reads the microsecond timer and queues the timestamp
- * (xQueueSendFromISR), so it stays a few instructions long. The task
- * blocks on that queue with a timeout and computes the distance.
- */
+/* Ultrasonic acquisition: IRQ timestamps, one deadline per measurement. */
 #include "pico/stdlib.h"
 #include "hardware/gpio.h"
 
@@ -14,35 +6,62 @@
 #include "rtos_app.h"
 #include "system_config.h"
 
-/* Max echo for 4 m is ~23 ms; 30 ms timeout plus one tick of margin. */
 #define ECHO_WAIT_MS 32u
+#define ECHO_WAIT_US (ECHO_WAIT_MS * 1000u)
+#define MAX_EDGE_CHECKS (ECHO_QUEUE_LENGTH * 2u)
 
 static void echo_isr(uint gpio, uint32_t events)
 {
     if (gpio != ULTRASONIC_ECHO_PIN) {
         return;
     }
-    /* Bit 0 of the stored value marks the edge type, the rest is time. */
+    const uint32_t edges = events & (GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL);
+    if (edges != GPIO_IRQ_EDGE_RISE && edges != GPIO_IRQ_EDGE_FALL) {
+        /* Both edges pending: their individual times cannot be recovered. */
+        return;
+    }
+
     uint32_t stamp = time_us_32() & ~1u;
-    if (events & GPIO_IRQ_EDGE_RISE) {
+    if (edges == GPIO_IRQ_EDGE_RISE) {
         stamp |= 1u;
     }
     BaseType_t woken = pdFALSE;
-    (void)xQueueSendFromISR(q_echo_edges, &stamp, &woken);
+    if (xQueueSendFromISR(q_echo_edges, &stamp, &woken) != pdPASS) {
+        /* Defer fault processing to tasks, never print from the ISR. */
+        (void)xEventGroupSetBitsFromISR(eg_system, EVT_EVENT_OVERFLOW, &woken);
+    }
     portYIELD_FROM_ISR(woken);
 }
 
-static bool wait_edge(bool rising, uint32_t *time_us)
+static bool wait_edge(bool rising, TickType_t started_tick,
+                      uint32_t started_us, uint32_t *edge_us)
 {
-    uint32_t stamp;
-    while (xQueueReceive(q_echo_edges, &stamp,
-                         pdMS_TO_TICKS(ECHO_WAIT_MS)) == pdTRUE) {
+    const TickType_t budget = pdMS_TO_TICKS(ECHO_WAIT_MS);
+    for (unsigned n = 0; n < MAX_EDGE_CHECKS; ++n) {
+        TickType_t elapsed = (TickType_t)(xTaskGetTickCount() - started_tick);
+        if (elapsed >= budget) {
+            return false;
+        }
+
+        uint32_t stamp;
+        if (xQueueReceive(q_echo_edges, &stamp, budget - elapsed) != pdTRUE) {
+            return false;
+        }
+        if ((TickType_t)(xTaskGetTickCount() - started_tick) >= budget ||
+            (uint32_t)(time_us_32() - started_us) >= ECHO_WAIT_US) {
+            return false;
+        }
+
+        uint32_t timestamp = stamp & ~1u;
+        if ((uint32_t)(timestamp - started_us) >= ECHO_WAIT_US) {
+            continue;  /* stale edge from before this measurement */
+        }
         if (((stamp & 1u) != 0u) == rising) {
-            *time_us = stamp & ~1u;
+            *edge_us = timestamp;
             return true;
         }
-        /* Wrong edge (noise): keep waiting for the right one. */
     }
+    /* Excessive noise invalidates the sample instead of monopolising CPU. */
     return false;
 }
 
@@ -59,33 +78,29 @@ static void publish(bool valid, uint32_t distance_mm)
 void vSensorTask(void *params)
 {
     (void)params;
-
     ultrasonic_t sonar;
     ultrasonic_init(&sonar, ULTRASONIC_TRIGGER_PIN, ULTRASONIC_ECHO_PIN);
     gpio_set_irq_enabled_with_callback(
-        ULTRASONIC_ECHO_PIN,
-        GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL,
-        true,
-        &echo_isr);
+        ULTRASONIC_ECHO_PIN, GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL,
+        true, &echo_isr);
 
     TickType_t last_wake = xTaskGetTickCount();
-
     for (;;) {
         xQueueReset(q_echo_edges);
-
+        TickType_t started_tick = xTaskGetTickCount();
+        uint32_t started_us = time_us_32();
         uint32_t rise_us = 0;
         uint32_t fall_us = 0;
         uint32_t distance_mm = 0;
         bool valid = false;
 
         if (ultrasonic_trigger(&sonar) == ULTRASONIC_OK &&
-            wait_edge(true, &rise_us) &&
-            wait_edge(false, &fall_us)) {
+            wait_edge(true, started_tick, started_us, &rise_us) &&
+            wait_edge(false, started_tick, started_us, &fall_us)) {
             valid = ultrasonic_pulse_to_mm(fall_us - rise_us,
                                            &distance_mm) == ULTRASONIC_OK;
         }
         publish(valid, distance_mm);
-
         vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(SENSOR_PERIOD_MS));
     }
 }

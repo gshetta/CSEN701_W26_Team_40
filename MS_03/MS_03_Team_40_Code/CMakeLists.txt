@@ -42,6 +42,11 @@ target_link_libraries(robotic_arm
     FreeRTOS-Kernel-Heap4
 )
 
+# USB backpressure must not hold the communication task for 500 ms.
+target_compile_definitions(robotic_arm PRIVATE
+    PICO_STDIO_USB_STDOUT_TIMEOUT_US=10000
+)
+
 pico_enable_stdio_usb(robotic_arm 1)
 pico_enable_stdio_uart(robotic_arm 0)
 pico_add_extra_outputs(robotic_arm)

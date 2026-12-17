@@ -87,7 +87,9 @@ void vActuatorTask(void *params)
         (void)xQueuePeek(mb_motor_cmd, &cmd, 0);
 
         const bool must_stop =
-            !(bits & EVT_USB_CONNECTED) || (bits & EVT_RESET_HELD);
+            !(bits & EVT_USB_CONNECTED) ||
+            (bits & (EVT_RESET_HELD | EVT_RESET_PENDING |
+                     EVT_EVENT_OVERFLOW | EVT_LINK_RESET));
 
         for (unsigned i = 0; i < 3; ++i) {
             apply_motor(i, must_stop ? 0 : cmd.wanted[i], bits, now);
@@ -107,7 +109,7 @@ void vActuatorTask(void *params)
                 Buzzer_Beep(&buzzer, beep_ms);
             }
         }
-        if (must_stop && !(bits & EVT_USB_CONNECTED)) {
+        if (must_stop) {
             Buzzer_Stop(&buzzer);
         }
         Buzzer_Update(&buzzer);

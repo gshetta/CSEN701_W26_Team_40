@@ -12,7 +12,8 @@
  *  - Buzzer requests go to the actuator task through q_buzzer.
  *  - Ultrasonic echo edge timestamps go from the GPIO ISR to the sensor
  *    task through q_echo_edges (ISR only timestamps and queues).
- *  - The USB serial port is protected by m_usb, the LCD/I2C bus by m_lcd.
+ *  - Only the comm task writes USB; other tasks enqueue complete lines.
+ *  - The LCD/I2C bus uses m_lcd.
  *  - Global flags (USB connected, LCD ok, limit switches, reset held)
  *    live in the eg_system event group.
  */
@@ -109,7 +110,14 @@ typedef struct {
     int32_t angle_cd[2];
     bool hold_timing;
     uint32_t hold_ms;
+    uint16_t scan_token;
 } status_msg_t;
+
+#define USB_TX_LINE_SIZE 160u
+#define USB_TX_QUEUE_LENGTH 16u
+typedef struct {
+    char text[USB_TX_LINE_SIZE];
+} usb_tx_msg_t;
 
 /* ------------------------------------------------------------------ */
 /* Event group bits (eg_system).                                       */
@@ -119,11 +127,16 @@ typedef struct {
 #define EVT_LIMIT1_PRESSED  (1u << 2)
 #define EVT_LIMIT2_PRESSED  (1u << 3)
 #define EVT_RESET_HELD      (1u << 4)
+/* Latched until the supervisor has published stopped motor commands. */
+#define EVT_RESET_PENDING   (1u << 5)
+#define EVT_EVENT_OVERFLOW  (1u << 6)
+#define EVT_LINK_RESET      (1u << 7)
 
 /* ------------------------------------------------------------------ */
 /* RTOS objects (created in main.c before the scheduler starts).       */
 /* ------------------------------------------------------------------ */
 extern QueueHandle_t q_events;
+extern QueueHandle_t q_usb_tx;
 extern QueueHandle_t q_buzzer;
 extern QueueHandle_t q_echo_edges;
 extern QueueHandle_t mb_distance;
@@ -149,7 +162,7 @@ static inline uint32_t app_now_ms(void)
     return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
 
-/* Thread-safe print of one line to the laptop (takes m_usb). */
+/* Enqueue a complete USB line without waiting for the serial port. */
 void usb_printf(const char *format, ...);
 
 /* ------------------------------------------------------------------ */

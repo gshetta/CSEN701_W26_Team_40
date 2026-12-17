@@ -87,6 +87,9 @@ def main():
         bridge_started = time.monotonic()
         ready = False
         scan_token = None
+        last_scan_token = None
+        cached_scan_result = None
+        last_hello = bridge_started
         scan_started = 0.0
         votes = []
         scan_frames = 0
@@ -118,11 +121,19 @@ def main():
                             ready = True
                             print('Pico connected. Press the physical START button.')
                         elif len(parts) == 2 and parts[0] == 'SCAN':
-                            scan_token = int(parts[1])
-                            scan_started = now
-                            votes = []
-                            scan_frames = 0
-                            pico_status = 'Raise fingers for five seconds'
+                            token = int(parts[1])
+                            if token == last_scan_token:
+                                # Retry the saved result without restarting the scan.
+                                if cached_scan_result is not None:
+                                    link.write(cached_scan_result)
+                            else:
+                                last_scan_token = token
+                                cached_scan_result = None
+                                scan_token = token
+                                scan_started = now
+                                votes = []
+                                scan_frames = 0
+                                pico_status = 'Raise fingers for five seconds'
                         elif len(parts) == 3 and parts[0] == 'STATE':
                             state, stage = parts[1:]
                             print(line)
@@ -137,6 +148,9 @@ def main():
                         elif line:
                             print(line)
                             pico_status = line
+                    if not ready and now - last_hello >= 1:
+                        link.write(b'HELLO\n')
+                        last_hello = now
                     if not ready and now - bridge_started > 5:
                         raise RuntimeError('No TEAM40 handshake. Check the COM port and flash robotic_arm.uf2.')
                     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -176,7 +190,8 @@ def main():
                                 count, support = (0, 0)
                             reliable = len(votes) >= 10 and len(votes) >= scan_frames * 0.5 and (support >= len(votes) * 0.6)
                             message = f'COUNT,{scan_token},{int(reliable)},{count}\n'
-                            link.write(message.encode('ascii'))
+                            cached_scan_result = message.encode('ascii')
+                            link.write(cached_scan_result)
                             print(f'Scan result: count={count}, valid={reliable}')
                             scan_token = None
                     if now - last_send >= 0.1:
