@@ -70,17 +70,27 @@ void vInputTask(void *params)
 
     TickType_t last_wake = xTaskGetTickCount();
     uint32_t last_pot_ms = 0;
+    uint32_t last_diag_ms = app_now_ms();
 
     for (;;) {
         if (button_update(&start_btn)) {
+            if (xEventGroupGetBits(eg_system) & EVT_USB_CONNECTED) {
+                usb_printf("DBG,EVENT,EV_START_PRESSED\n");
+            }
             send_event(EV_START_PRESSED);
         }
         if (button_update(&enroll_btn)) {
+            if (xEventGroupGetBits(eg_system) & EVT_USB_CONNECTED) {
+                usb_printf("DBG,EVENT,EV_ENROLL_PRESSED\n");
+            }
             send_event(EV_ENROLL_PRESSED);
         }
         if (button_update(&reset_btn)) {
             /* A retained request cannot be lost to a full event queue. */
             xEventGroupSetBits(eg_system, EVT_RESET_PENDING);
+            if (xEventGroupGetBits(eg_system) & EVT_USB_CONNECTED) {
+                usb_printf("DBG,EVENT,EVT_RESET_PENDING_SET\n");
+            }
         }
         for (unsigned i = 0; i < 6; ++i) {
             (void)button_update(&limits[i]);
@@ -99,6 +109,21 @@ void vInputTask(void *params)
         xEventGroupSetBits(eg_system, EVT_LIMITS_READY);
 
         uint32_t now = app_now_ms();
+        if ((uint32_t)(now - last_diag_ms) >= 1000u) {
+            if (xEventGroupGetBits(eg_system) & EVT_USB_CONNECTED) {
+                usb_printf("DBG,BUTTONS,START_RAW=%u,START_PRESSED=%u,"
+                           "ENROLL_RAW=%u,ENROLL_PRESSED=%u,"
+                           "RESET_RAW=%u,RESET_PRESSED=%u\n",
+                           (unsigned)gpio_get(START_BUTTON_PIN),
+                           (unsigned)button_is_pressed(&start_btn),
+                           (unsigned)gpio_get(ENROLL_PIN),
+                           (unsigned)button_is_pressed(&enroll_btn),
+                           (unsigned)gpio_get(RESET_PIN),
+                           (unsigned)button_is_pressed(&reset_btn));
+            }
+            last_diag_ms = now;
+        }
+
         if ((uint32_t)(now - last_pot_ms) >= POT_PERIOD_MS) {
             pots_msg_t reading;
             /* ADC is only used by this task, so no mutex is needed. */

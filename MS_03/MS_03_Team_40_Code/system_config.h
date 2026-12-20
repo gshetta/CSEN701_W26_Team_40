@@ -4,9 +4,9 @@
 #include <stdbool.h>
 
 /* Buttons */
-#define START_BUTTON_PIN    14
+#define START_BUTTON_PIN    16
 #define CORRECT_BUTTON_PIN  15
-#define WRONG_BUTTON_PIN    16
+#define WRONG_BUTTON_PIN    14
 
 /* Six limit switches */
 #define J1_OPEN_LIMIT_PIN       17
@@ -23,9 +23,9 @@
  * true: active-low, GPIO connected to GND.
  */
 
-#define START_BUTTON_ACTIVE_LOW    false
-#define CORRECT_BUTTON_ACTIVE_LOW  false
-#define WRONG_BUTTON_ACTIVE_LOW    false
+#define START_BUTTON_ACTIVE_LOW    true
+#define CORRECT_BUTTON_ACTIVE_LOW  true
+#define WRONG_BUTTON_ACTIVE_LOW    true
 
 #define J1_OPEN_ACTIVE_LOW         false
 #define J1_CLOSE_ACTIVE_LOW        false

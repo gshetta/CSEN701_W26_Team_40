@@ -72,8 +72,10 @@ static void parse_line(const char *line)
         send_event(&event);
     } else if (strcmp(line, "RESET") == 0) {
         reset_link();
+        write_line("DBG,RESET_RECEIVED\n");
     } else if (strcmp(line, "HELLO") == 0) {
         reset_link();
+        write_line("DBG,HELLO_RECEIVED\n");
         write_line("READY,TEAM40\n");
     }
     /* Anything else is ignored. */
@@ -136,6 +138,7 @@ void vCommTask(void *params)
     (void)params;
 
     bool was_connected = false;
+    bool disconnect_report_pending = false;
     uint32_t last_telemetry = 0;
     uint32_t last_scan_send = 0;
     uint16_t sent_token = 0;
@@ -151,9 +154,15 @@ void vCommTask(void *params)
             rx_overflow = false;
             scanning = false;
             if (connected) {
+                if (disconnect_report_pending) {
+                    write_line("DBG,USB_CONNECTION,DISCONNECTED\n");
+                    disconnect_report_pending = false;
+                }
+                write_line("DBG,USB_CONNECTION,CONNECTED\n");
                 xEventGroupSetBits(eg_system, EVT_USB_CONNECTED);
                 write_line("READY,TEAM40\n");
             } else {
+                disconnect_report_pending = true;
                 xEventGroupClearBits(eg_system, EVT_USB_CONNECTED);
             }
             was_connected = connected;

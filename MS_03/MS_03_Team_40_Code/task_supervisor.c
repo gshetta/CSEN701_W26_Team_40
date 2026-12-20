@@ -156,6 +156,14 @@ static void go(supervisor_t *s, app_state_t next)
     xSemaphoreGive(sem_display_refresh);
 }
 
+static void reset_to_idle(supervisor_t *s, const char *reason)
+{
+    if (xEventGroupGetBits(eg_system) & EVT_USB_CONNECTED) {
+        usb_printf("DBG,IDLE_REASON,%s\n", reason);
+    }
+    go(s, ST_IDLE);
+}
+
 static void fault(supervisor_t *s, const char *reason)
 {
     usb_printf("ERROR,%s\n", reason);
@@ -181,7 +189,7 @@ static void handle_event(supervisor_t *s, const app_event_t *e,
                 go(s, ST_SCANNING);
             } else {
                 s->stage = 1;
-                go(s, ST_IDLE);
+                reset_to_idle(s, "EV_RESET_PRESSED");
             }
             break;
         case EV_SCAN_RESULT:
@@ -194,16 +202,16 @@ static void handle_event(supervisor_t *s, const app_event_t *e,
             break;
         case EV_LAPTOP_RESET:
             s->stage = 1;
-            go(s, ST_IDLE);
+            reset_to_idle(s, "EV_LAPTOP_RESET");
             break;
         case EV_LAPTOP_HELLO:
             s->stage = 1;
-            go(s, ST_IDLE);
+            reset_to_idle(s, "EV_LAPTOP_HELLO");
             usb_printf("READY,TEAM40\n");
             break;
         case EV_USB_DISCONNECTED:
             s->stage = 1;
-            go(s, ST_IDLE);
+            reset_to_idle(s, "EV_USB_DISCONNECTED");
             break;
         case EV_USB_CONNECTED:
         default:
@@ -389,6 +397,7 @@ void vSupervisorTask(void *params)
     s.state = ST_IDLE;
     s.stage = 1;
     s.now = app_now_ms();
+    uint32_t last_diag_ms = s.now;
 
     TickType_t last_wake = xTaskGetTickCount();
 
@@ -399,13 +408,29 @@ void vSupervisorTask(void *params)
         (void)xQueuePeek(mb_pots, &s.pots, 0);
         s.bits = xEventGroupGetBits(eg_system);
 
+        if ((uint32_t)(s.now - last_diag_ms) >= 1000u &&
+            (s.bits & EVT_USB_CONNECTED)) {
+            usb_printf("DBG,SUP,STATE=%s,USB=%u,LCD_OK=%u,"
+                       "VISION_FRESH=%u,RESET_HELD=%u,RESET_PENDING=%u,"
+                       "LINK_RESET=%u,EVENT_OVERFLOW=%u\n",
+                       app_state_names[s.state],
+                       (unsigned)((s.bits & EVT_USB_CONNECTED) != 0),
+                       (unsigned)((s.bits & EVT_LCD_OK) != 0),
+                       (unsigned)vision_fresh(&s),
+                       (unsigned)((s.bits & EVT_RESET_HELD) != 0),
+                       (unsigned)((s.bits & EVT_RESET_PENDING) != 0),
+                       (unsigned)((s.bits & EVT_LINK_RESET) != 0),
+                       (unsigned)((s.bits & EVT_EVENT_OVERFLOW) != 0));
+            last_diag_ms = s.now;
+        }
+
         /* Reconnect/laptop RESET always starts from IDLE. The link bit
          * remains latched until stopped commands have been published.
          */
         if (s.bits & EVT_LINK_RESET) {
             xQueueReset(q_events);
             s.stage = 1;
-            go(&s, ST_IDLE);
+            reset_to_idle(&s, "EVT_LINK_RESET");
             publish(&s);
             xEventGroupClearBits(eg_system,
                 EVT_LINK_RESET | EVT_RESET_PENDING | EVT_EVENT_OVERFLOW);
@@ -424,7 +449,7 @@ void vSupervisorTask(void *params)
                 go(&s, ST_SCANNING);
             } else {
                 s.stage = 1;
-                go(&s, ST_IDLE);
+                reset_to_idle(&s, "EVT_RESET_PENDING");
             }
             publish(&s);
             xEventGroupClearBits(eg_system,

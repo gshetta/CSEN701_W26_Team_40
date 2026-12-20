@@ -6,18 +6,18 @@ import numpy as np
 
 from camera_config import open_camera
 
-# Your current laptop-camera calibration.
+# External USB camera calibration.
 MARKERS = {
-    "base": ((35, 38, 50), (85, 255, 255)),       # Green
-    "joint": ((100, 71, 50), (130, 255, 255)),   # Blue
-    "end": ((0, 101, 50), (10, 255, 255)),       # Red
+    "base": ((0, 130, 80), (12, 255, 255)),       # Red
+    "joint": ((40, 100, 60), (90, 255, 255)),     # Green
+    "end": ((100, 100, 60), (135, 255, 255)),     # Blue
 }
 
 # OpenCV drawing colors use BGR order.
 DRAW_COLORS = {
-    "base": (0, 255, 0),
-    "joint": (255, 0, 0),
-    "end": (0, 0, 255),
+    "base": (0, 0, 255),
+    "joint": (0, 255, 0),
+    "end": (255, 0, 0),
 }
 
 MIN_AREA = 150
