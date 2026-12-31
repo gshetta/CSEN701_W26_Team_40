@@ -25,8 +25,6 @@ The station turns authentication into a physical challenge. A visitor presents t
 
 The project combines firmware, computer vision, concurrent task scheduling, sensors, motor control, and a physical user interface.
 
-**My role:** I was primarily responsible for software implementation and also contributed to hardware integration.
-
 ## Demo
 
 <div align="center">
